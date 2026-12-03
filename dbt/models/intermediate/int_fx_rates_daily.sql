@@ -6,13 +6,7 @@
 --
 -- Convention : base EUR, `taux` = nombre d'unités de devise pour 1 EUR
 -- (USD 1.08 ⇒ 1 EUR = 1,08 USD). Conversion vers EUR : montant / taux.
---
--- Évolution vs version fournie : la grille de dates n'est plus codée en
--- dur (2023-01-01 → 2025-01-01) mais dérivée des données, jusqu'à
--- current_date() : une transaction du jour trouve toujours un taux, et le
--- modèle ne « casse » pas silencieusement au 1er janvier 2025.
--- date_cotation_source / jours_depuis_cotation exposent l'âge réel du taux.
--- ============================================================
+
 
 {{
     config(
