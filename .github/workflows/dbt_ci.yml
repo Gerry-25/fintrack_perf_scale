@@ -3,8 +3,8 @@
 # ============================================================
 # Secrets GitHub à configurer (Settings → Secrets and variables → Actions) :
 #   SNOWFLAKE_ACCOUNT       ex. xy12345.eu-west-1
-#   SNOWFLAKE_CI_USER       compte de service svc_dbt_ci (rôle FINTRACK_DEV_ROLE)
-#   SNOWFLAKE_CI_PASSWORD
+#   SNOWFLAKE_CI_USER         svc_dbt_ci (TYPE = SERVICE, rôle FINTRACK_DEV_ROLE)
+#   SNOWFLAKE_CI_PRIVATE_KEY  contenu complet de rsa_key_ci.p8 (clé privée, non chiffrée)
 #
 # Déroulé :
 #   1. lint      : sqlfluff sur les fichiers SQL modifiés
@@ -40,7 +40,7 @@ permissions:
 env:
   SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
   SNOWFLAKE_CI_USER: ${{ secrets.SNOWFLAKE_CI_USER }}
-  SNOWFLAKE_CI_PASSWORD: ${{ secrets.SNOWFLAKE_CI_PASSWORD }}
+  SNOWFLAKE_CI_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_CI_PRIVATE_KEY }}
   DBT_CI_PR_ID: ${{ github.event.pull_request.number }}
   DBT_PROFILES_DIR: ${{ github.workspace }}/dbt/ci
   DBT_SEND_ANONYMOUS_USAGE_STATS: 'false'
