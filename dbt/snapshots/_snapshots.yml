@@ -1,0 +1,8 @@
+version: 2
+
+snapshots:
+  - name: snapshot_comptes
+    description: "Historique SCD2 brut des comptes (dbt snapshot, stratégie check)"
+    columns:
+      - name: dbt_scd_id
+        data_tests: [unique, not_null]

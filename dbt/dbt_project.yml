@@ -1,0 +1,137 @@
+name: 'fintrack_perf_scale'
+version: '3.1.0'
+config-version: 2
+
+profile: 'fintrack_perf_scale'
+
+model-paths:     ["models", "unit_tests"]   # unit_tests/ : YAML de tests unitaires (sinon jamais parsés)
+analysis-paths:  ["analyses"]
+test-paths:      ["tests"]
+seed-paths:      ["seeds"]
+macro-paths:     ["macros"]
+snapshot-paths:  ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+# dbt 1.9 minimum : stratégie microbatch (US 3.2) et config `schema` des
+# snapshots (isolation CI).
+require-dbt-version: [">=1.9.0", "<2.0.0"]
+
+flags:
+  # Requis par Elementary (matérialisations surchargées par le package)
+  require_explicit_package_overrides_for_builtin_materializations: false
+  source_freshness_run_project_hooks: false
+
+# ============================================
+# Hooks de run
+# ============================================
+# Le query_tag n'est PLUS posé ici : un `alter session` en on-run-start ne
+# touche qu'UNE connexion, alors que dbt exécute les modèles sur N threads /
+# N connexions → la majorité des requêtes partait sans tag. Le tag est
+# désormais posé modèle par modèle (macro snowflake__set_query_tag,
+# macros/query_tags.sql), avec le nom du modèle → coût par modèle.
+on-run-start:
+  - "{{ ensure_audit_tables() }}"
+
+on-run-end:
+  - "{{ log_run_results(results) }}"
+
+# ============================================
+# Modèles
+# ============================================
+models:
+  fintrack_perf_scale:
+    +persist_docs:
+      relation: true
+      columns: true
+
+    staging:
+      +materialized: view
+      +schema: staging
+      +tags: ['staging']
+      # stg_transactions et stg_virements : incremental (config dans le modèle)
+
+    intermediate:
+      +materialized: ephemeral
+      +tags: ['intermediate']
+
+    marts:
+      +materialized: table
+      +tags: ['marts']
+      core:
+        +schema: marts_core
+      finance:
+        +schema: marts_finance
+      analytics:
+        +schema: marts_analytics
+
+  elementary:
+    +schema: elementary
+    +enabled: "{{ target.name in ['prod', 'dev'] }}"
+
+# ============================================
+# Snapshots
+# ============================================
+snapshots:
+  fintrack_perf_scale:
+    # `schema` (dbt ≥ 1.9) passe par generate_schema_name → isolé en dev/CI.
+    # L'ancien `target_schema` écrivait en dur dans SNAPSHOTS, y compris en CI.
+    +schema: snapshots
+
+# ============================================
+# Seeds
+# ============================================
+seeds:
+  fintrack_perf_scale:
+    +schema: staging
+    +tags: ['seed']
+
+# ============================================
+# Tests
+# ============================================
+data_tests:
+  fintrack_perf_scale:
+    +store_failures: true
+    +schema: audit_test_failures
+
+# ============================================
+# Variables
+# ============================================
+vars:
+  # Marge de sécurité de la lecture incrémentale, en JOURS (fractions
+  # acceptées : 0.25 = 6 h). S'applique à _loaded_at : RAW est append-only,
+  # une mise à jour de statut arrive comme une NOUVELLE ligne avec un
+  # nouveau _loaded_at — la fenêtre ne sert donc qu'à rattraper des
+  # chargements commités en retard. Le coût d'un run est proportionnel à
+  # cette fenêtre : 7 jours (valeur d'origine) = chaque ligne retraitée
+  # 7 × 24 fois avec un run horaire.
+  incremental_lookback_days: 1
+
+  # Fenêtre de pruning du MERGE sur fct_transactions (incremental_predicates) :
+  # seules les partitions dont date_transaction est dans les N derniers jours
+  # sont lues/réécrites. Une mise à jour plus ancienne est mise de côté et
+  # signalée par un test (warn) → run de rattrapage hebdomadaire.
+  merge_target_window_days: 90
+  # Point d'ancrage de cette fenêtre. null = current_date() (prod).
+  # Données synthétiques 2023-2024 : --vars '{merge_window_anchor: "2024-12-31"}'
+  merge_window_anchor: null
+
+  # Filtres de développement (accélère les runs en dev / CI)
+  dev_start_date: '2024-10-01'
+  dev_end_date:   '2024-12-31'
+
+  # Fenêtres de recalcul des marts incrémentaux delete+insert (jours)
+  solde_recalcul_days: 7
+  kpi_recalcul_days: 7
+  anomaly_recalcul_days: 3
+
+  # Seuil d'anomalie (Z-score) — mart_transactions_anomalies
+  anomaly_zscore_threshold: 3
+  anomaly_min_history: 10
+
+  # Début de l'historique pour la stratégie microbatch
+  microbatch_begin: '2023-01-01'
+
+  'dbt_date:time_zone': 'Europe/Paris'

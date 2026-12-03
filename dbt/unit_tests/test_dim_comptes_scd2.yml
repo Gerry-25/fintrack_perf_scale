@@ -1,0 +1,17 @@
+unit_tests:
+  - name: test_scd2_versions_et_version_courante
+    description: |
+      Compte 1 : actif → suspendu → actif (3 versions, seule la dernière est
+      courante, numérotation 1..3, statut_precedent renseigné).
+    model: dim_comptes_scd2
+    given:
+      - input: ref('snapshot_comptes')
+        rows:
+          - {compte_id: 1, statut: 'actif',    dbt_valid_from: '2024-01-01 00:00:00', dbt_valid_to: '2024-02-01 00:00:00'}
+          - {compte_id: 1, statut: 'suspendu', dbt_valid_from: '2024-02-01 00:00:00', dbt_valid_to: '2024-02-15 00:00:00'}
+          - {compte_id: 1, statut: 'actif',    dbt_valid_from: '2024-02-15 00:00:00', dbt_valid_to: null}
+    expect:
+      rows:
+        - {compte_id: 1, statut: 'actif',    statut_precedent: null,       version_number: 1, is_current: false, date_fin_validite: '2024-02-01 00:00:00'}
+        - {compte_id: 1, statut: 'suspendu', statut_precedent: 'actif',    version_number: 2, is_current: false, date_fin_validite: '2024-02-15 00:00:00'}
+        - {compte_id: 1, statut: 'actif',    statut_precedent: 'suspendu', version_number: 3, is_current: true,  date_fin_validite: '9999-12-31 00:00:00'}

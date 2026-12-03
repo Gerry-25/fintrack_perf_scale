@@ -1,0 +1,53 @@
+# ============================================================
+# Publication du manifest de production (état de référence Slim CI)
+# ============================================================
+# À chaque merge sur main, on parse le projet en target prod et on publie
+# target/manifest.json comme artefact `prod-manifest`. La CI des PR compare
+# son code à cet état (state:modified) et « defer » l'amont non modifié vers
+# les objets de prod.
+# Le run de production lui-même est orchestré par Airflow (orchestration/).
+# ============================================================
+name: dbt prod manifest
+
+on:
+  push:
+    branches: [main]
+    paths: ['dbt/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish-manifest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # `dbt parse` ne se connecte pas, mais le profil doit se rendre
+      SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      SNOWFLAKE_USER: parse-only
+      SNOWFLAKE_PASSWORD: parse-only
+      SNOWFLAKE_PROD_USER: parse-only
+      SNOWFLAKE_PRIVATE_KEY_PATH: /dev/null
+      DBT_PROFILES_DIR: ${{ github.workspace }}/dbt
+      DBT_SEND_ANONYMOUS_USAGE_STATS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install "dbt-snowflake==1.9.*"
+      - name: Profil
+        working-directory: ./dbt
+        run: cp profiles.yml.example profiles.yml
+      - name: dbt deps + parse (target prod)
+        working-directory: ./dbt
+        run: |
+          dbt deps
+          dbt parse --target prod
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prod-manifest
+          path: dbt/target/manifest.json
+          retention-days: 90

@@ -1,0 +1,135 @@
+unit_tests:
+  - name: test_montant_signe_credit
+    description: "Un CREDIT doit produire un montant_signe positif"
+    model: stg_transactions
+    overrides:
+      macros:
+        is_incremental: false
+      vars:
+        # neutralise limit_data_in_dev (target dev / ci) : les fixtures sont datées de 2024
+        dev_start_date: '1900-01-01'
+        dev_end_date: '2999-12-31'
+    given:
+      - input: source('fintrack_raw', 'raw_transactions')
+        rows:
+          - {transaction_id: 1, tenant_id: 1, compte_id: 100,
+             montant: 500.00, type_operation: 'credit',
+             date_transaction: '2024-01-01 09:00:00',
+             statut: 'validee', is_test: false, devise: 'EUR',
+             montant_eur: 500.00}
+    expect:
+      rows:
+        - {transaction_id: 1, montant_signe: 500.00}
+
+  - name: test_montant_signe_debit
+    description: "Un DEBIT doit produire un montant_signe négatif"
+    model: stg_transactions
+    overrides:
+      macros:
+        is_incremental: false
+      vars:
+        # neutralise limit_data_in_dev (target dev / ci) : les fixtures sont datées de 2024
+        dev_start_date: '1900-01-01'
+        dev_end_date: '2999-12-31'
+    given:
+      - input: source('fintrack_raw', 'raw_transactions')
+        rows:
+          - {transaction_id: 2, tenant_id: 1, compte_id: 100,
+             montant: 250.00, type_operation: 'debit',
+             date_transaction: '2024-01-01 10:00:00',
+             statut: 'validee', is_test: false, devise: 'EUR',
+             montant_eur: 250.00}
+    expect:
+      rows:
+        - {transaction_id: 2, montant_signe: -250.00}
+
+  - name: test_transactions_test_exclues
+    description: "Les transactions is_test=true sont exclues du staging"
+    model: stg_transactions
+    overrides:
+      macros:
+        is_incremental: false
+      vars:
+        # neutralise limit_data_in_dev (target dev / ci) : les fixtures sont datées de 2024
+        dev_start_date: '1900-01-01'
+        dev_end_date: '2999-12-31'
+    given:
+      - input: source('fintrack_raw', 'raw_transactions')
+        rows:
+          - {transaction_id: 3, tenant_id: 1, compte_id: 100,
+             montant: 100.00, type_operation: 'credit',
+             date_transaction: '2024-01-01', statut: 'validee',
+             is_test: true, devise: 'EUR', montant_eur: 100.00}
+          - {transaction_id: 4, tenant_id: 1, compte_id: 100,
+             montant: 200.00, type_operation: 'credit',
+             date_transaction: '2024-01-01', statut: 'validee',
+             is_test: false, devise: 'EUR', montant_eur: 200.00}
+    expect:
+      rows:
+        - {transaction_id: 4, montant: 200.00}
+
+  - name: test_dedup_derniere_version_cdc
+    description: |
+      RAW est append-only : deux versions d'une même transaction dans le même
+      lot (en_attente puis validee) → une seule ligne, la plus récente.
+    model: stg_transactions
+    overrides:
+      macros:
+        is_incremental: false
+      vars:
+        # neutralise limit_data_in_dev (target dev / ci) : les fixtures sont datées de 2024
+        dev_start_date: '1900-01-01'
+        dev_end_date: '2999-12-31'
+    given:
+      - input: source('fintrack_raw', 'raw_transactions')
+        rows:
+          - {transaction_id: 10, tenant_id: 1, compte_id: 100, montant: 80.00,
+             type_operation: 'debit', date_transaction: '2024-03-01 08:00:00',
+             statut: 'en_attente', is_test: false, devise: 'EUR',
+             updated_at: '2024-03-01 08:00:00', _loaded_at: '2024-03-01 09:00:00'}
+          - {transaction_id: 10, tenant_id: 1, compte_id: 100, montant: 80.00,
+             type_operation: 'debit', date_transaction: '2024-03-01 08:00:00',
+             statut: 'validee', is_test: false, devise: 'EUR',
+             updated_at: '2024-03-02 08:00:00', _loaded_at: '2024-03-02 09:00:00'}
+    expect:
+      rows:
+        - {transaction_id: 10, statut: 'validee'}
+
+  - name: test_incremental_lit_le_delta_et_les_maj_de_statut
+    description: |
+      US 3.1 — En mode incrémental, seules les lignes chargées après le
+      watermark (max(_loaded_at) de la cible - lookback de 1 jour) sont lues.
+      La nouvelle version 'validee' d'une transaction déjà présente
+      'en_attente' fait partie du lot (elle sera MERGÉE sur transaction_id) ;
+      une ligne ancienne déjà traitée n'est pas relue.
+    model: stg_transactions
+    overrides:
+      macros:
+        is_incremental: true
+      vars:
+        incremental_lookback_days: 1
+        dev_start_date: '1900-01-01'
+        dev_end_date: '2999-12-31'
+    given:
+      - input: this
+        rows:
+          - {transaction_id: 20, statut: 'en_attente', _loaded_at: '2024-06-10 00:00:00'}
+          - {transaction_id: 21, statut: 'validee',    _loaded_at: '2024-06-01 00:00:00'}
+      - input: source('fintrack_raw', 'raw_transactions')
+        rows:
+          # déjà traitée, bien avant le watermark → ignorée
+          - {transaction_id: 21, tenant_id: 1, compte_id: 1, montant: 10, type_operation: 'debit',
+             date_transaction: '2024-05-31 10:00:00', statut: 'validee', is_test: false,
+             devise: 'EUR', _loaded_at: '2024-06-01 00:00:00'}
+          # changement de statut arrivé après le watermark → lue
+          - {transaction_id: 20, tenant_id: 1, compte_id: 1, montant: 50, type_operation: 'debit',
+             date_transaction: '2024-06-09 10:00:00', statut: 'validee', is_test: false,
+             devise: 'EUR', updated_at: '2024-06-11 07:00:00', _loaded_at: '2024-06-11 08:00:00'}
+          # nouvelle transaction
+          - {transaction_id: 22, tenant_id: 1, compte_id: 1, montant: 70, type_operation: 'credit',
+             date_transaction: '2024-06-11 06:00:00', statut: 'en_attente', is_test: false,
+             devise: 'EUR', _loaded_at: '2024-06-11 08:00:00'}
+    expect:
+      rows:
+        - {transaction_id: 20, statut: 'validee'}
+        - {transaction_id: 22, statut: 'en_attente'}

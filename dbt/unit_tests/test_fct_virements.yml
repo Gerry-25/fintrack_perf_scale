@@ -1,0 +1,28 @@
+unit_tests:
+  - name: test_double_ecriture_et_conversion_eur
+    description: |
+      Un virement exécuté de 108 USD (1 EUR = 1,08 USD) produit 2 legs :
+      sortant -108 / -100 EUR (frais sur l'émetteur) et entrant +108 / +100 EUR.
+      Un virement non exécuté n'apparaît pas (full refresh).
+    model: fct_virements
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_virements')
+        rows:
+          - {virement_id: 1, tenant_id: 1, compte_source_id: 10, compte_dest_id: 20,
+             montant: 108.00, devise: 'USD', date_virement: '2024-05-06 10:00:00',
+             statut: 'execute', frais: 1.50}
+          - {virement_id: 2, tenant_id: 1, compte_source_id: 10, compte_dest_id: 30,
+             montant: 50.00, devise: 'EUR', date_virement: '2024-05-06 11:00:00',
+             statut: 'annule', frais: 0}
+      - input: ref('int_fx_rates_daily')
+        rows:
+          - {date_cotation: '2024-05-06', devise_cible: 'USD', taux: 1.08}
+    expect:
+      rows:
+        - {virement_id: 1, virement_leg: 'sortant', compte_id: 10, contrepartie_compte_id: 20,
+           montant_signe: -108.00, montant_eur: 100.00, montant_signe_eur: -100.00, frais: 1.50}
+        - {virement_id: 1, virement_leg: 'entrant', compte_id: 20, contrepartie_compte_id: 10,
+           montant_signe: 108.00, montant_eur: 100.00, montant_signe_eur: 100.00, frais: 0}

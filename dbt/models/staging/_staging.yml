@@ -1,0 +1,86 @@
+version: 2
+
+models:
+  - name: stg_tenants
+    description: "Tenants (banques partenaires) nettoyés"
+    columns:
+      - name: tenant_id
+        data_tests: [unique, not_null]
+
+  - name: stg_categories
+    description: "Référentiel catégories — actives uniquement"
+    columns:
+      - name: categorie_id
+        data_tests: [unique, not_null]
+
+  - name: stg_fx_rates
+    description: "Taux FX quotidiens (base EUR)"
+    columns:
+      - name: fx_id
+        data_tests: [unique, not_null]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [date_cotation, devise_cible]
+
+  - name: stg_comptes
+    description: "Comptes clients avec typage et normalisation"
+    columns:
+      - name: compte_id
+        data_tests: [unique, not_null]
+      - name: tenant_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('stg_tenants')
+              field: tenant_id
+
+  - name: stg_titulaires
+    description: "Titulaires (personnes physiques)"
+    columns:
+      - name: titulaire_id
+        data_tests: [unique, not_null]
+
+  - name: stg_compte_titulaires
+    description: "Liens compte ↔ titulaire, intervalles semi-ouverts [date_debut, date_fin["
+    columns:
+      - name: lien_id
+        data_tests: [unique, not_null]
+      - name: compte_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('stg_comptes')
+              field: compte_id
+      - name: role_titulaire
+        data_tests:
+          - accepted_values:
+              values: ['titulaire_principal', 'co_titulaire', 'mandataire']
+    data_tests:
+      - dbt_utils.expression_is_true:
+          expression: "date_fin is null or date_fin > date_debut"
+
+  - name: stg_transactions
+    description: |
+      Transactions typées, dédupliquées (dernière version par transaction_id),
+      incremental merge. Transactions de test exclues.
+    config:
+      # Colonne temporelle pour la stratégie microbatch des modèles aval :
+      # dbt filtre automatiquement ce ref() sur la fenêtre de chaque batch.
+      event_time: date_transaction
+    columns:
+      - name: transaction_id
+        data_tests: [unique, not_null]
+      - name: statut
+        data_tests:
+          - accepted_values:
+              values: ['validee', 'en_attente', 'rejetee', 'annulee', 'en_cours_verification']
+      - name: type_operation
+        data_tests:
+          - accepted_values:
+              values: ['debit', 'credit']
+
+  - name: stg_virements
+    description: "Virements internes typés, dédupliqués, incremental merge"
+    columns:
+      - name: virement_id
+        data_tests: [unique, not_null]

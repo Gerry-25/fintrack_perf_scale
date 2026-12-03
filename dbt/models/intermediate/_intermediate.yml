@@ -1,0 +1,22 @@
+version: 2
+
+models:
+  - name: int_fx_rates_daily
+    description: |
+      Taux FX quotidiens densifiés (forward-fill week-ends / jours fériés).
+      Base EUR : taux = unités de devise pour 1 EUR.
+    columns:
+      - name: taux
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 0
+              inclusive: false
+      - name: jours_depuis_cotation
+        description: "Âge du taux utilisé (0 = cotation du jour). Trous > 5 j : test assert_fx_pas_de_trou_de_cotation"
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [date_cotation, devise_cible]
+
+  - name: int_transactions_normalisees
+    description: "Transactions enrichies (compte, catégorie, grains temporels) — éphémère"

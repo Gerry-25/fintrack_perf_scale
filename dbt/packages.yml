@@ -1,0 +1,17 @@
+packages:
+  - package: dbt-labs/dbt_utils
+    version: [">=1.1.0", "<2.0.0"]
+
+  - package: calogica/dbt_expectations
+    version: [">=0.10.0", "<1.0.0"]
+
+  - package: calogica/dbt_date
+    version: [">=0.10.0", "<1.0.0"]
+
+  - package: dbt-labs/codegen
+    version: [">=0.12.0", "<1.0.0"]
+
+  # Observabilité (US 6.3) — tests d'anomalies de volumétrie / fraîcheur /
+  # schéma + rapport HTML (`edr report`). Désactivé en CI (cf. dbt_project.yml).
+  - package: elementary-data/elementary
+    version: [">=0.16.0", "<0.17.0"]

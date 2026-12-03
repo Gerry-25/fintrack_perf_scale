@@ -1,0 +1,62 @@
+# ============================================================
+# Sélecteurs nommés — utilisés par Airflow et la CI
+# ============================================================
+# Le pipeline de prod n'est plus un « dbt run » monolithique de 4 h :
+#   - prod_hourly  : chemin critique de fraîcheur (SLA gold 2 h) — staging
+#                    incrémental + faits + KPIs tenants
+#   - prod_daily   : marts lourds / analytiques, 1 fois par nuit
+#   - prod_weekly  : rattrapage (fenêtres élargies) + full refresh des marts
+#                    dérivés à fenêtre glissante
+# Le prototype microbatch et la vue v2 (pré-release) sont exclus.
+# ============================================================
+selectors:
+  - name: prod_hourly
+    description: "Chemin critique horaire : staging incrémental → faits → KPIs tenants"
+    definition:
+      union:
+        - method: tag
+          value: staging
+        - method: path
+          value: models/intermediate
+        - method: fqn
+          value: fct_transactions
+        - method: fqn
+          value: fct_virements
+        - method: fqn
+          value: mart_tenant_kpis_daily
+        - exclude:
+            - method: tag
+              value: experimental
+            - method: tag
+              value: contract_v2
+            - method: tag
+              value: daily
+            - method: tag
+              value: elementary
+
+  - name: prod_daily
+    description: "Run nocturne complet (hors prototype), tests lourds inclus"
+    definition:
+      union:
+        - method: path
+          value: models
+        - method: path
+          value: snapshots
+        - method: path
+          value: seeds
+        - exclude:
+            - method: tag
+              value: experimental
+
+  - name: ci_slim
+    description: "CI : modèles modifiés + aval, sans prototype ni tests Elementary"
+    definition:
+      union:
+        - method: state
+          value: modified
+          children: true
+        - exclude:
+            - method: tag
+              value: experimental
+            - method: tag
+              value: elementary

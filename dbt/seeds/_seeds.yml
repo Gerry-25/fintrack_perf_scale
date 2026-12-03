@@ -1,0 +1,17 @@
+version: 2
+
+seeds:
+  - name: ref_taux_tva
+    description: |
+      Taux de TVA standard par pays (Europe). Utilisé par fct_transactions v2
+      pour estimer le montant hors taxes des achats marchands.
+      Simplification assumée : taux standard uniquement (pas de taux réduits
+      par catégorie de bien) et taux en vigueur à ce jour (pas d'historique).
+    config:
+      column_types:
+        pays_code: varchar(2)
+        taux_tva_standard: number(5, 3)
+        date_debut_validite: date
+    columns:
+      - name: pays_code
+        data_tests: [unique, not_null]

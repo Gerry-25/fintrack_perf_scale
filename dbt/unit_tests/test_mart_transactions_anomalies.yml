@@ -1,0 +1,43 @@
+unit_tests:
+  - name: test_zscore_detecte_montant_extreme
+    description: |
+      12 débits réguliers (~100 EUR) puis un débit de 5 000 EUR dans les
+      90 jours : seul ce dernier est anormal (sévérité high). Un débit
+      au-delà de 90 jours de tout historique n'a pas de score (historique < 10).
+    model: mart_transactions_anomalies
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('fct_transactions')
+        rows:
+          - {transaction_id: 1,  compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-01 10:00:00', jour_transaction: '2024-01-01', montant_eur: 100}
+          - {transaction_id: 2,  compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-03 10:00:00', jour_transaction: '2024-01-03', montant_eur: 95}
+          - {transaction_id: 3,  compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-05 10:00:00', jour_transaction: '2024-01-05', montant_eur: 105}
+          - {transaction_id: 4,  compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-07 10:00:00', jour_transaction: '2024-01-07', montant_eur: 98}
+          - {transaction_id: 5,  compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-09 10:00:00', jour_transaction: '2024-01-09', montant_eur: 102}
+          - {transaction_id: 6,  compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-11 10:00:00', jour_transaction: '2024-01-11', montant_eur: 99}
+          - {transaction_id: 7,  compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-13 10:00:00', jour_transaction: '2024-01-13', montant_eur: 101}
+          - {transaction_id: 8,  compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-15 10:00:00', jour_transaction: '2024-01-15', montant_eur: 97}
+          - {transaction_id: 9,  compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-17 10:00:00', jour_transaction: '2024-01-17', montant_eur: 103}
+          - {transaction_id: 10, compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-19 10:00:00', jour_transaction: '2024-01-19', montant_eur: 100}
+          - {transaction_id: 11, compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-21 10:00:00', jour_transaction: '2024-01-21', montant_eur: 96}
+          - {transaction_id: 12, compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-23 10:00:00', jour_transaction: '2024-01-23', montant_eur: 104}
+          - {transaction_id: 13, compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-01-25 10:00:00', jour_transaction: '2024-01-25', montant_eur: 5000}
+          - {transaction_id: 14, compte_id: 1, tenant_id: 1, statut: 'validee', date_transaction: '2024-09-01 10:00:00', jour_transaction: '2024-09-01', montant_eur: 100}
+    expect:
+      rows:
+        - {transaction_id: 1,  is_anomalie: false, severite: 'none'}
+        - {transaction_id: 2,  is_anomalie: false, severite: 'none'}
+        - {transaction_id: 3,  is_anomalie: false, severite: 'none'}
+        - {transaction_id: 4,  is_anomalie: false, severite: 'none'}
+        - {transaction_id: 5,  is_anomalie: false, severite: 'none'}
+        - {transaction_id: 6,  is_anomalie: false, severite: 'none'}
+        - {transaction_id: 7,  is_anomalie: false, severite: 'none'}
+        - {transaction_id: 8,  is_anomalie: false, severite: 'none'}
+        - {transaction_id: 9,  is_anomalie: false, severite: 'none'}
+        - {transaction_id: 10, is_anomalie: false, severite: 'none'}
+        - {transaction_id: 11, is_anomalie: false, severite: 'none'}
+        - {transaction_id: 12, is_anomalie: false, severite: 'none'}
+        - {transaction_id: 13, is_anomalie: true,  severite: 'high'}
+        - {transaction_id: 14, is_anomalie: false, severite: 'none'}

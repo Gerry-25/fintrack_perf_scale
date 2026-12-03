@@ -1,0 +1,49 @@
+version: 2
+
+models:
+  - name: mart_tenant_kpis_daily
+    description: "KPIs quotidiens par tenant (volumes, statuts, revenus, compliance)"
+    access: public
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [jour, tenant_id]
+    columns:
+      - name: taux_validation_pct
+        data_tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 100
+
+  - name: mart_cohortes_retention
+    description: "Rétention M+0..M+12 par cohorte de mois d'ouverture"
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [cohort_mois, mois_offset]
+    columns:
+      - name: taux_retention_pct
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 100
+      - name: mois_offset
+        data_tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 12
+
+  - name: mart_transactions_anomalies
+    description: "Z-score du montant vs moyenne mobile 90 jours du compte"
+    columns:
+      - name: transaction_id
+        data_tests: [unique, not_null]
+      - name: severite
+        data_tests:
+          - accepted_values:
+              values: ['none', 'low', 'medium', 'high']
+
+  - name: mart_depenses_titulaires_mensuel
+    description: "Dépenses mensuelles par titulaire (ventilation des comptes joints via la bridge)"
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [mois, tenant_id, titulaire_id, groupe_categorie]

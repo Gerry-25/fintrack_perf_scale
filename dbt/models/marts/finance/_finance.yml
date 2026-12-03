@@ -1,0 +1,22 @@
+version: 2
+
+models:
+  - name: mart_reconciliation
+    description: "État du rapprochement bancaire par lot (tenant, batch, jour)"
+    columns:
+      - name: taux_rapprochement_pct
+        data_tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 100
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [tenant_id, reconciliation_batch_id, source_system, jour_transaction]
+
+  - name: mart_solde_journalier
+    description: |
+      Solde EUR par compte et par jour avec mouvement (incrémental delete+insert
+      sur les N derniers jours, solde de départ repris de l'historique).
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [compte_id, jour]

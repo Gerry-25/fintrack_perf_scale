@@ -1,0 +1,21 @@
+unit_tests:
+  - name: test_hierarchie_recursive_3_niveaux
+    description: |
+      Racine > catégorie > sous-catégorie : chemin_complet, niveau et
+      id_racine résolus par la CTE récursive. Une catégorie dont le parent est
+      inactif (absent de stg_categories) devient racine orpheline au lieu de
+      disparaître.
+    model: dim_categories
+    given:
+      - input: ref('stg_categories')
+        rows:
+          - {categorie_id: 104, nom_categorie: 'Loisirs',    categorie_parent_id: null, niveau_hierarchique: 1}
+          - {categorie_id: 12,  nom_categorie: 'Restaurant', categorie_parent_id: 104,  niveau_hierarchique: 2}
+          - {categorie_id: 31,  nom_categorie: 'Fast-food',  categorie_parent_id: 12,   niveau_hierarchique: 3}
+          - {categorie_id: 50,  nom_categorie: 'Orpheline',  categorie_parent_id: 999,  niveau_hierarchique: 2}
+    expect:
+      rows:
+        - {categorie_id: 104, niveau: 1, chemin_complet: 'Loisirs',                         id_racine: 104, is_orpheline: false, is_feuille: false}
+        - {categorie_id: 12,  niveau: 2, chemin_complet: 'Loisirs > Restaurant',            id_racine: 104, is_orpheline: false, is_feuille: false}
+        - {categorie_id: 31,  niveau: 3, chemin_complet: 'Loisirs > Restaurant > Fast-food', id_racine: 104, is_orpheline: false, is_feuille: true}
+        - {categorie_id: 50,  niveau: 1, chemin_complet: 'Orpheline',                       id_racine: 50,  is_orpheline: true,  is_feuille: true}

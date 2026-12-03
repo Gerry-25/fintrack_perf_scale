@@ -1,0 +1,376 @@
+version: 2
+
+groups:
+  - name: core
+    owner:
+      name: Data Platform Team
+      email: data-platform@fintrack.example
+
+models:
+  # ============================================
+  # DIMENSIONS
+  # ============================================
+  - name: dim_tenants
+    description: "Dimension des banques partenaires B2B2C"
+    access: public
+    group: core
+    columns:
+      - name: tenant_id
+        data_tests: [unique, not_null]
+      - name: tenant_code
+        data_tests: [unique, not_null]
+      - name: contract_tier
+        data_tests:
+          - accepted_values:
+              values: ['gold', 'silver', 'bronze']
+
+  - name: dim_comptes
+    description: "Dimension comptes — état courant"
+    access: public
+    group: core
+    columns:
+      - name: compte_id
+        data_tests: [unique, not_null]
+      - name: tenant_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_tenants')
+              field: tenant_id
+      - name: statut
+        data_tests:
+          - accepted_values:
+              values: ['actif', 'inactif', 'cloture', 'suspendu']
+      - name: kyc_level
+        data_tests:
+          - accepted_values:
+              values: ['basic', 'intermediate', 'advanced', 'not_verified']
+
+  - name: dim_comptes_scd2
+    description: |
+      Dimension comptes historisée (SCD Type 2) — piste d'audit réglementaire
+      KYC / statut / AML. Une ligne par version ; version courante :
+      is_current = true, date_fin_validite = 9999-12-31.
+    access: public
+    group: core
+    columns:
+      - name: compte_version_key
+        description: "Surrogate key (compte_id, date_debut_validite)"
+        data_tests: [unique, not_null]
+      - name: compte_id
+        data_tests:
+          - not_null
+          # Contrainte « une seule version courante par compte »
+          - unique:
+              config:
+                where: "is_current"
+      - name: version_number
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 1
+    data_tests:
+      # Pas de chevauchement ni de trou entre versions d'un même compte
+      - dbt_utils.mutually_exclusive_ranges:
+          lower_bound_column: date_debut_validite
+          upper_bound_column: date_fin_validite
+          partition_by: compte_id
+          gaps: not_allowed
+
+  - name: dim_categories
+    description: "Dimension catégories avec hiérarchie résolue (CTE récursive)"
+    access: public
+    group: core
+    columns:
+      - name: categorie_id
+        data_tests: [unique, not_null]
+      - name: chemin_complet
+        description: "Chemin lisible depuis la racine, ex. « Loisirs > Restaurant > Fast-food »"
+        data_tests: [not_null]
+      - name: niveau
+        description: "1 = racine"
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 1
+              max_value: 10
+      - name: id_racine
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_categories')
+              field: categorie_id
+    data_tests:
+      # Aucune catégorie active ne doit disparaître pendant la récursion
+      - dbt_utils.equal_rowcount:
+          compare_model: ref('stg_categories')
+
+  - name: dim_titulaires
+    description: "Personnes physiques titulaires de comptes"
+    access: public
+    group: core
+    columns:
+      - name: titulaire_id
+        data_tests: [unique, not_null]
+
+  - name: bridge_comptes_titulaires
+    description: |
+      Bridge many-to-many comptes ↔ titulaires, historisée par segments de
+      composition stable. allocation_factor somme à 1 par (compte, segment).
+    access: protected
+    group: core
+    columns:
+      - name: bridge_key
+        data_tests: [unique, not_null]
+      - name: compte_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_comptes')
+              field: compte_id
+      - name: titulaire_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_titulaires')
+              field: titulaire_id
+      - name: allocation_factor
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 1
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [compte_id, titulaire_id, date_debut]
+
+  # ============================================
+  # FAITS
+  # ============================================
+  - name: fct_transactions
+    description: |
+      Table de faits principale — 50-100M lignes. Une ligne = une transaction
+      validee ou en_attente (hors reversals). FX recalculé au taux historique
+      du jour de transaction. Contrat enforcé : toute modification de
+      colonne / type casse le build tant que ce fichier n'est pas mis à jour.
+      Stratégie de versioning : docs/CONTRACTS.md.
+    access: public
+    group: core
+    latest_version: 1
+    config:
+      contract:
+        enforced: true
+    constraints:
+      - type: primary_key          # informatif dans Snowflake (non contrôlé)
+        warn_unsupported: false
+        columns: [transaction_id]
+    columns:
+      - name: transaction_id
+        description: "Identifiant unique de la transaction"
+        data_type: number(18, 0)
+        constraints: [{type: not_null, warn_unsupported: false}]
+        data_tests: [unique]
+      - name: external_transaction_id
+        description: "Identifiant core banking — cible des recherches ponctuelles (Search Optimization)"
+        data_type: varchar(50)
+      - name: tenant_id
+        data_type: number(38, 0)
+        constraints: [{type: not_null, warn_unsupported: false}]
+        data_tests:
+          - relationships:
+              to: ref('dim_tenants')
+              field: tenant_id
+      - name: compte_id
+        data_type: number(38, 0)
+        constraints: [{type: not_null, warn_unsupported: false}]
+        data_tests:
+          - relationships:
+              to: ref('dim_comptes')
+              field: compte_id
+              config:
+                where: "jour_transaction >= dateadd('day', -7, current_date())"
+      - name: categorie_id
+        data_type: number(38, 0)
+      - name: date_transaction
+        data_type: timestamp_ntz
+        constraints: [{type: not_null, warn_unsupported: false}]
+      - name: jour_transaction
+        data_type: date
+      - name: semaine_transaction
+        data_type: date
+      - name: mois_transaction
+        data_type: date
+      - name: date_valeur
+        data_type: timestamp_ntz
+      - name: date_settlement
+        data_type: timestamp_ntz
+      - name: montant
+        description: "Montant en devise d'origine"
+        data_type: number(15, 2)
+      - name: devise
+        data_type: varchar(3)
+      - name: taux_fx_eur
+        description: "Taux du référentiel (unités de devise pour 1 EUR) au jour de la transaction"
+        data_type: number(18, 8)
+      - name: fx_source
+        description: "Origine de la conversion : eur | referentiel | taux_source | absent"
+        data_type: varchar(20)
+        data_tests:
+          - accepted_values:
+              values: ['eur', 'referentiel', 'taux_source', 'absent']
+      - name: montant_eur
+        description: "Montant converti en EUR au taux historique du jour (référentiel FinTrack)"
+        data_type: number(15, 2)
+        constraints: [{type: not_null, warn_unsupported: false}]
+        data_tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 100000000
+              config:
+                severity: warn
+      - name: montant_eur_source
+        description: "Montant EUR transmis par le système source (taux client, marge incluse) — audit"
+        data_type: number(15, 2)
+      - name: montant_signe
+        data_type: number(15, 2)
+      - name: montant_signe_eur
+        description: "montant_eur signé (débit négatif), cohérent avec montant_eur"
+        data_type: number(15, 2)
+      - name: frais
+        data_type: number(10, 2)
+      - name: montant_net
+        data_type: number(15, 2)
+      - name: type_operation
+        data_type: varchar(10)
+      - name: sens
+        data_type: varchar(10)
+      - name: statut
+        data_type: varchar(30)
+        data_tests:
+          - accepted_values:
+              values: ['validee', 'en_attente']
+      - name: moyen_paiement
+        data_type: varchar(20)
+      - name: canal
+        data_type: varchar(30)
+      - name: type_compte
+        data_type: varchar(20)
+      - name: customer_segment
+        data_type: varchar(20)
+      - name: pays_compte
+        data_type: varchar(2)
+      - name: nom_categorie
+        data_type: varchar(100)
+      - name: type_categorie
+        data_type: varchar(20)
+      - name: groupe
+        description: "Groupe de catégorie (renommé groupe_categorie en v2)"
+        data_type: varchar(50)
+      - name: marchand_nom
+        data_type: varchar(200)
+      - name: marchand_categorie
+        data_type: varchar(50)
+      - name: marchand_pays
+        data_type: varchar(2)
+      - name: marchand_mcc
+        data_type: number(38, 0)
+      - name: aml_score
+        data_type: number(6, 2)
+      - name: aml_flag
+        data_type: varchar(30)
+      - name: fraud_score
+        data_type: number(6, 2)
+      - name: is_flagged_for_review
+        data_type: boolean
+      - name: is_reconciled
+        data_type: boolean
+      - name: reconciliation_batch_id
+        data_type: varchar(50)
+      - name: source_system
+        data_type: varchar(50)
+      - name: created_at
+        data_type: timestamp_ntz
+      - name: updated_at
+        data_type: timestamp_ntz
+      - name: _loaded_at
+        description: "Watermark technique de chargement (lecture incrémentale)"
+        data_type: timestamp_ntz
+    versions:
+      - v: 1
+        defined_in: fct_transactions
+        config:
+          alias: fct_transactions     # nom physique inchangé pour les consommateurs existants
+        data_tests:
+          - row_count_delta:
+              compare_model: ref('stg_transactions')
+              max_delta_pct: 15
+              config:
+                severity: warn
+                tags: ['daily']
+          - elementary.volume_anomalies:
+              timestamp_column: date_transaction
+              time_bucket: {period: day, count: 1}
+              training_period: {period: day, count: 30}
+              anomaly_sensitivity: 3
+              config:
+                severity: warn
+                tags: ['elementary']
+          - elementary.schema_changes:
+              config:
+                severity: warn
+                tags: ['elementary']
+      - v: 2
+        defined_in: fct_transactions_v2
+        description: |
+          Version candidate (pré-release) : + montant_hors_taxes_eur,
+          + taux_tva_applique, `groupe` renommé `groupe_categorie`.
+          Vue sur la v1 pendant la coexistence. Opt-in : ref('fct_transactions', v=2).
+        columns:
+          - include: all
+            exclude: [groupe]
+          - name: groupe_categorie
+            data_type: varchar(50)
+          - name: taux_tva_applique
+            description: "Taux de TVA standard du pays du marchand (0 hors débits marchands)"
+            data_type: number(5, 3)
+          - name: montant_hors_taxes_eur
+            description: "montant_eur / (1 + taux_tva_applique) — débits marchands ; HT = TTC sinon"
+            data_type: number(15, 2)
+            data_tests:
+              - not_null
+
+  - name: fct_transactions_microbatch
+    description: |
+      PROTOTYPE (US 3.2) — même sortie que fct_transactions, stratégie
+      microbatch (batch_size = day, lookback = 3). Exclu de la prod.
+    access: private
+    group: core
+    columns:
+      - name: transaction_id
+        data_tests:
+          - unique:
+              config:
+                tags: ['experimental']
+
+  - name: fct_virements
+    description: "Faits virements — double-écriture : 2 lignes (sortant / entrant) par virement exécuté"
+    access: public
+    group: core
+    columns:
+      - name: virement_leg_key
+        data_tests: [unique, not_null]
+      - name: virement_id
+        data_tests: [not_null]
+      - name: virement_leg
+        data_tests:
+          - accepted_values:
+              values: ['sortant', 'entrant']
+      - name: compte_id
+        data_tests: [not_null]
+      - name: statut
+        data_tests:
+          - accepted_values:
+              values: ['execute']
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [virement_id, virement_leg]

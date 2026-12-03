@@ -1,0 +1,10 @@
+# Image worker Airflow (Airflow 3.1+)
+apache-airflow>=3.1,<4
+apache-airflow-providers-standard
+apache-airflow-providers-common-sql
+apache-airflow-providers-snowflake
+apache-airflow-providers-amazon
+apache-airflow-providers-http
+apache-airflow-providers-slack
+dbt-snowflake~=1.9.0
+elementary-data[snowflake]~=0.16.0

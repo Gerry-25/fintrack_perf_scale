@@ -1,0 +1,150 @@
+# ============================================================
+# dbt CI — Slim CI sur chaque Pull Request
+# ============================================================
+# Secrets GitHub à configurer (Settings → Secrets and variables → Actions) :
+#   SNOWFLAKE_ACCOUNT       ex. xy12345.eu-west-1
+#   SNOWFLAKE_CI_USER       compte de service svc_dbt_ci (rôle FINTRACK_DEV_ROLE)
+#   SNOWFLAKE_CI_PASSWORD
+#
+# Déroulé :
+#   1. lint      : sqlfluff sur les fichiers SQL modifiés
+#   2. build     : récupère le manifest de prod (artefact publié par
+#                  dbt_prod_manifest.yml à chaque merge sur main), puis
+#                  `dbt build --selector ci_slim --defer --state …`
+#                  → seuls les modèles modifiés + leur aval sont construits,
+#                    dans les schémas isolés CI_<PR>_* ; l'amont non modifié
+#                    est lu en prod (defer).
+#                  Sans manifest (tout premier run) : build complet sur une
+#                  fenêtre de 3 mois de données (vars dev_*).
+#   3. cleanup   : suppression de tous les schémas CI_<PR>* (if: always)
+# Objectif : < 10 min.
+# ============================================================
+name: dbt CI
+
+on:
+  pull_request:
+    branches: [main, staging]
+    paths:
+      - 'dbt/**'
+      - '.github/workflows/dbt_ci.yml'
+      - '.sqlfluff'
+
+concurrency:
+  group: dbt-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true          # un nouveau push annule le run précédent
+
+permissions:
+  contents: read
+  actions: read                     # lecture des artefacts d'autres workflows
+
+env:
+  SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+  SNOWFLAKE_CI_USER: ${{ secrets.SNOWFLAKE_CI_USER }}
+  SNOWFLAKE_CI_PASSWORD: ${{ secrets.SNOWFLAKE_CI_PASSWORD }}
+  DBT_CI_PR_ID: ${{ github.event.pull_request.number }}
+  DBT_PROFILES_DIR: ${{ github.workspace }}/dbt/ci
+  DBT_SEND_ANONYMOUS_USAGE_STATS: 'false'
+  DBT_VERSION: '1.9.*'
+
+jobs:
+  lint:
+    name: Lint SQL (sqlfluff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install sqlfluff + dbt
+        run: pip install "dbt-snowflake==${DBT_VERSION}" "sqlfluff==3.0.7" "sqlfluff-templater-dbt==3.0.7"
+
+      - name: dbt deps
+        working-directory: ./dbt
+        run: dbt deps
+
+      - name: Lint changed files
+        run: |
+          FILES=$(git diff --name-only --diff-filter=ACMR origin/${{ github.base_ref }}...HEAD -- 'dbt/models/**/*.sql' 'dbt/snapshots/*.sql' 'dbt/tests/*.sql')
+          if [ -n "$FILES" ]; then
+            echo "$FILES"
+            sqlfluff lint $FILES --format github-annotation-native
+          else
+            echo "No SQL files changed."
+          fi
+
+  build-slim:
+    name: Slim CI (build modified + downstream)
+    runs-on: ubuntu-latest
+    needs: lint
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dbt
+        run: pip install "dbt-snowflake==${DBT_VERSION}"
+
+      - name: Fetch production manifest
+        uses: dawidd6/action-download-artifact@v6
+        with:
+          workflow: dbt_prod_manifest.yml
+          branch: main
+          name: prod-manifest
+          path: prod-artifacts
+          if_no_artifact_found: warn
+
+      - name: dbt deps
+        working-directory: ./dbt
+        run: dbt deps
+
+      - name: dbt debug (connexion)
+        working-directory: ./dbt
+        run: dbt debug --target ci
+
+      - name: dbt build
+        working-directory: ./dbt
+        run: |
+          if [ -f ../prod-artifacts/manifest.json ]; then
+            echo "::notice::Slim CI — state:modified+ avec defer sur la prod"
+            # 1) Squelettes vides des modèles modifiés : les tests unitaires
+            #    d'un modèle incrémental (input: this) ont besoin que la
+            #    relation existe pour en lire les colonnes.
+            dbt run --selector ci_slim --empty --defer --state ../prod-artifacts
+            # 2) Build réel (modèles + tests de données + tests unitaires)
+            dbt build --selector ci_slim --defer --state ../prod-artifacts --fail-fast
+          else
+            echo "::warning::Pas de manifest prod — build complet sur fenêtre réduite (vars dev_*)"
+            dbt seed
+            dbt snapshot
+            dbt run --exclude tag:experimental package:elementary --empty
+            dbt build --exclude tag:experimental tag:elementary package:elementary --fail-fast
+          fi
+
+      - name: Upload dbt artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbt-ci-artifacts-pr-${{ github.event.pull_request.number }}
+          path: |
+            dbt/target/run_results.json
+            dbt/target/manifest.json
+            dbt/logs/dbt.log
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Cleanup CI schemas
+        if: always()
+        working-directory: ./dbt
+        run: |
+          dbt run-operation drop_ci_schemas --target ci \
+            --args "{pr_id: ${{ github.event.pull_request.number }}}"

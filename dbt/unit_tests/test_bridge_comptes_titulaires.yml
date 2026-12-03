@@ -1,0 +1,27 @@
+unit_tests:
+  - name: test_bridge_segments_et_allocation
+    description: |
+      Compte joint 1 : Anne (0,5) + Paul (0,5) dès le 2024-01-01 ; Paul sort le
+      2024-03-01, Marie entre le même jour (0,5) ; un mandataire (quote 0) est
+      présent sur toute la période. Compte 2 : quotes non renseignées (0) pour
+      deux titulaires → repli à parts égales.
+    model: bridge_comptes_titulaires
+    given:
+      - input: ref('stg_compte_titulaires')
+        rows:
+          - {compte_id: 1, titulaire_id: 100, role_titulaire: 'titulaire_principal', quote_part: 0.5, date_debut: '2024-01-01', date_fin: null}
+          - {compte_id: 1, titulaire_id: 101, role_titulaire: 'co_titulaire',        quote_part: 0.5, date_debut: '2024-01-01', date_fin: '2024-03-01'}
+          - {compte_id: 1, titulaire_id: 102, role_titulaire: 'co_titulaire',        quote_part: 0.5, date_debut: '2024-03-01', date_fin: null}
+          - {compte_id: 1, titulaire_id: 900, role_titulaire: 'mandataire',          quote_part: 0.0, date_debut: '2024-01-01', date_fin: null}
+          - {compte_id: 2, titulaire_id: 200, role_titulaire: 'titulaire_principal', quote_part: 0.0, date_debut: '2024-01-01', date_fin: null}
+          - {compte_id: 2, titulaire_id: 201, role_titulaire: 'co_titulaire',        quote_part: 0.0, date_debut: '2024-01-01', date_fin: null}
+    expect:
+      rows:
+        - {compte_id: 1, titulaire_id: 100, date_debut: '2024-01-01', date_fin: '2024-03-01', allocation_factor: 0.5, is_current: false}
+        - {compte_id: 1, titulaire_id: 101, date_debut: '2024-01-01', date_fin: '2024-03-01', allocation_factor: 0.5, is_current: false}
+        - {compte_id: 1, titulaire_id: 900, date_debut: '2024-01-01', date_fin: '2024-03-01', allocation_factor: 0.0, is_current: false}
+        - {compte_id: 1, titulaire_id: 100, date_debut: '2024-03-01', date_fin: null,         allocation_factor: 0.5, is_current: true}
+        - {compte_id: 1, titulaire_id: 102, date_debut: '2024-03-01', date_fin: null,         allocation_factor: 0.5, is_current: true}
+        - {compte_id: 1, titulaire_id: 900, date_debut: '2024-03-01', date_fin: null,         allocation_factor: 0.0, is_current: true}
+        - {compte_id: 2, titulaire_id: 200, date_debut: '2024-01-01', date_fin: null,         allocation_factor: 0.5, is_current: true}
+        - {compte_id: 2, titulaire_id: 201, date_debut: '2024-01-01', date_fin: null,         allocation_factor: 0.5, is_current: true}
