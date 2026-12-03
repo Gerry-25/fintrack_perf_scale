@@ -1,0 +1,21 @@
+# Profil utilisé par GitHub Actions (aucun secret ici : tout vient des
+# secrets GitHub via variables d'environnement). Seule la cible CI est
+# déclarée, pour que le rendu du profil n'exige pas les variables prod.
+fintrack_perf_scale:
+  target: ci
+  outputs:
+    ci:
+      type: snowflake
+      account:    "{{ env_var('SNOWFLAKE_ACCOUNT') }}"
+      user:       "{{ env_var('SNOWFLAKE_CI_USER') }}"
+      # Authentification par paire de clés (utilisateur TYPE = SERVICE :
+      # Snowflake refuse les mots de passe pour les comptes de service).
+      # Contenu complet du fichier .p8 (lignes BEGIN/END comprises).
+      private_key: "{{ env_var('SNOWFLAKE_CI_PRIVATE_KEY') }}"
+      role:       FINTRACK_DEV_ROLE
+      warehouse:  WH_DEV
+      database:   FINTRACK_DEV
+      schema:     "CI_{{ env_var('DBT_CI_PR_ID', 'unknown') }}"
+      threads:    8
+      client_session_keep_alive: false
+      query_tag:  'target=ci'

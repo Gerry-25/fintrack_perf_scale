@@ -17,6 +17,7 @@ logs/
 
 # Secrets
 profiles.yml
+!dbt/ci/profiles.yml
 .env
 *.pem
 *.p8
